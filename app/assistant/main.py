@@ -42,13 +42,13 @@ def parse_model_output(text: str) -> tuple[str, list[str]]:
         return text, []
 
 
-def lookup_cache(question: str, span: Span) -> tuple[dict | None, str, list[float] | None]:
+def lookup_cache(tenant_id: str, question: str, span: Span) -> tuple[dict | None, str, list[float] | None]:
     """A resposta guardada, de onde ela veio e o embedding da pergunta, quando foi preciso calculá-lo."""
-    exact = cache.get_exact(question)
+    exact = cache.get_exact(tenant_id, question)
     if exact is not None:
         return exact, "exact_cache", None
     embedding = llm.embed([question])[0]
-    semantic = cache.get_semantic(embedding)
+    semantic = cache.get_semantic(tenant_id, embedding)
     if semantic is not None:
         response, similarity = semantic
         span.set_attribute("app.cache.similarity", similarity)
@@ -71,8 +71,12 @@ def ask(body: AskRequest,
     with telemetry.span("ask", {"app.tenant_id": tenant_id, "app.employee_id": x_employee_id or ""}) as span:
         telemetry.set_content(span, "app.question", question)
 
+        # A resposta pessoal depende do colaborador e do estado do RH naquele instante: não lê nem grava cache.
+        personal = hr.is_personal(question)
         with telemetry.span("cache.lookup") as lookup:
-            cached, origin, embedding = lookup_cache(question, lookup)
+            cached, origin, embedding = None, "bypass", None
+            if not personal:
+                cached, origin, embedding = lookup_cache(tenant_id, question, lookup)
             lookup.set_attribute("app.cache.result", origin)
         if cached is not None:
             span.set_attribute("app.origin", origin)
@@ -80,11 +84,12 @@ def ask(body: AskRequest,
             return {**cached, "origin": origin}
 
         employee = None
-        if x_employee_id and hr.is_personal(question):
+        if x_employee_id and personal:
             with telemetry.span("hr.get_employee"):
                 employee = hr.get_employee(tenant_id, x_employee_id)
         with telemetry.span("retrieval.search") as search:
-            chunks = retrieval.search(tenant_id, embedding)
+            embedding = embedding or llm.embed([question])[0]
+            chunks, index_version = retrieval.search(tenant_id, embedding)
             # Texto, e não lista: o Collector só redige atributos de texto.
             search.set_attribute("app.retrieval.document_ids", ",".join(c["doc_id"] for c in chunks))
         text = llm.chat(build_messages(tenant_id, question, chunks, employee))
@@ -94,8 +99,8 @@ def ask(body: AskRequest,
         sources = [{"document_id": doc_id, "title": titles[doc_id]} for doc_id in dict.fromkeys(cited)
                    if doc_id in titles]
         response = {"answer": answer, "sources": sources}
-        cache.put_exact(question, response)
-        cache.put_semantic(question, embedding, response)
+        if not personal:
+            cache.put(tenant_id, index_version, question, embedding, response)
 
         span.set_attribute("app.origin", "model")
         telemetry.set_content(span, "app.answer", answer)
@@ -115,8 +120,7 @@ def publish_document(body: DocumentRequest,
                      x_role: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
-    knowledge.upsert_document(tenant_id, body.doc_id, body.title, body.content)
-    return {"doc_id": body.doc_id, "reindex": knowledge.reindex(tenant_id)}
+    return {"doc_id": body.doc_id, "reindex": knowledge.publish(tenant_id, body.doc_id, body.title, body.content)}
 
 
 @app.delete("/admin/documents/{doc_id}")
@@ -125,6 +129,7 @@ def revoke_document(doc_id: str,
                     x_role: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
-    if not knowledge.delete_document(tenant_id, doc_id):
+    summary = knowledge.revoke(tenant_id, doc_id)
+    if summary is None:
         raise HTTPException(status_code=404, detail="documento não encontrado")
-    return {"doc_id": doc_id, "reindex": knowledge.reindex(tenant_id)}
+    return {"doc_id": doc_id, "reindex": summary}
