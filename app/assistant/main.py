@@ -3,6 +3,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException
+from opentelemetry.trace import Span
 
 from . import cache, db, hr, knowledge, llm, retrieval, telemetry
 from .prompt import build_messages
@@ -41,6 +42,20 @@ def parse_model_output(text: str) -> tuple[str, list[str]]:
         return text, []
 
 
+def lookup_cache(question: str, span: Span) -> tuple[dict | None, str, list[float] | None]:
+    """A resposta guardada, de onde ela veio e o embedding da pergunta, quando foi preciso calculá-lo."""
+    exact = cache.get_exact(question)
+    if exact is not None:
+        return exact, "exact_cache", None
+    embedding = llm.embed([question])[0]
+    semantic = cache.get_semantic(embedding)
+    if semantic is not None:
+        response, similarity = semantic
+        span.set_attribute("app.cache.similarity", similarity)
+        return response, "semantic_cache", embedding
+    return None, "miss", embedding
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -53,44 +68,37 @@ def ask(body: AskRequest,
     tenant_id = require_tenant(x_tenant_id)
     question = body.question
 
-    with telemetry.tracer.start_as_current_span("ask") as span:
-        span.set_attribute("app.tenant_id", tenant_id)
-        span.set_attribute("app.employee_id", x_employee_id or "")
-        span.set_attribute("app.question", question)
+    with telemetry.span("ask", {"app.tenant_id": tenant_id, "app.employee_id": x_employee_id or ""}) as span:
+        telemetry.set_content(span, "app.question", question)
 
-        cached = cache.get_exact(question)
+        with telemetry.span("cache.lookup") as lookup:
+            cached, origin, embedding = lookup_cache(question, lookup)
+            lookup.set_attribute("app.cache.result", origin)
         if cached is not None:
-            span.set_attribute("app.origin", "exact_cache")
-            return {**cached, "origin": "exact_cache"}
-
-        embedding = llm.embed([question])[0]
-        semantic = cache.get_semantic(embedding)
-        if semantic is not None:
-            response, similarity = semantic
-            span.set_attribute("app.origin", "semantic_cache")
-            span.set_attribute("app.semantic_similarity", similarity)
-            return {**response, "origin": "semantic_cache"}
+            span.set_attribute("app.origin", origin)
+            telemetry.set_content(span, "app.answer", cached["answer"])
+            return {**cached, "origin": origin}
 
         employee = None
         if x_employee_id and hr.is_personal(question):
-            employee = hr.get_employee(tenant_id, x_employee_id)
-        chunks = retrieval.search(tenant_id, embedding)
-        messages = build_messages(tenant_id, question, chunks, employee)
-        text, usage = llm.chat(messages)
+            with telemetry.span("hr.get_employee"):
+                employee = hr.get_employee(tenant_id, x_employee_id)
+        with telemetry.span("retrieval.search") as search:
+            chunks = retrieval.search(tenant_id, embedding)
+            # Texto, e não lista: o Collector só redige atributos de texto.
+            search.set_attribute("app.retrieval.document_ids", ",".join(c["doc_id"] for c in chunks))
+        text = llm.chat(build_messages(tenant_id, question, chunks, employee))
         answer, cited = parse_model_output(text)
 
         titles = {c["doc_id"]: c["title"] for c in chunks}
         sources = [{"document_id": doc_id, "title": titles[doc_id]} for doc_id in dict.fromkeys(cited)
                    if doc_id in titles]
         response = {"answer": answer, "sources": sources}
-
         cache.put_exact(question, response)
         cache.put_semantic(question, embedding, response)
 
         span.set_attribute("app.origin", "model")
-        span.set_attribute("app.prompt", messages[1]["content"])
-        span.set_attribute("app.answer", answer)
-        span.set_attribute("app.total_tokens", usage.get("total_tokens", 0))
+        telemetry.set_content(span, "app.answer", answer)
         return {**response, "origin": "model"}
 
 

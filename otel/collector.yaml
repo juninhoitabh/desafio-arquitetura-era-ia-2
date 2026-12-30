@@ -1,0 +1,37 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Última barreira antes do Jaeger: vale para todo ambiente e para qualquer atributo, inclusive os que alguém
+  # capturar por engano. Se a redação falhar, `propagate` descarta o lote em vez de exportá-lo sem redigir.
+  transform/redact:
+    error_mode: propagate
+    trace_statements:
+      # Um grupo por contexto: numa lista só, a regra de evento leva as outras a rodar apenas em spans com evento.
+      - context: span
+        statements:
+          # CPF, com pontos, espaços ou nada entre os grupos.
+          - 'replace_all_patterns(span.attributes, "value", "\\b\\d{3}[.\\s]?\\d{3}[.\\s]?\\d{3}[-.\\s]?\\d{2}\\b", "[CPF]")'
+          # Salário, pelo rótulo: o número que vem logo depois da palavra, em qualquer formato.
+          - 'replace_all_patterns(span.attributes, "value", "(?i)((?:sal(?:á|a|\\\\u00e1)rio|remunera|holerite)[^\\d]{0,40})\\d(?:[\\d.,\\s]*\\d)?", "$${1}[SALARIO]")'
+          # Salário, pelo formato: valor em reais a partir de mil, mesmo longe do rótulo.
+          - 'replace_all_patterns(span.attributes, "value", "\\b\\d{1,3}(?:[.\\s]?\\d{3})+,\\d{2}\\b", "[VALOR]")'
+      - context: spanevent
+        statements:
+          - 'replace_all_patterns(spanevent.attributes, "value", "\\b\\d{3}[.\\s]?\\d{3}[.\\s]?\\d{3}[-.\\s]?\\d{2}\\b", "[CPF]")'
+          - 'replace_all_patterns(spanevent.attributes, "value", "(?i)((?:sal(?:á|a|\\\\u00e1)rio|remunera|holerite)[^\\d]{0,40})\\d(?:[\\d.,\\s]*\\d)?", "$${1}[SALARIO]")'
+          - 'replace_all_patterns(spanevent.attributes, "value", "\\b\\d{1,3}(?:[.\\s]?\\d{3})+,\\d{2}\\b", "[VALOR]")'
+
+exporters:
+  otlp_http/jaeger:
+    endpoint: http://jaeger:4318
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [transform/redact]
+      exporters: [otlp_http/jaeger]
