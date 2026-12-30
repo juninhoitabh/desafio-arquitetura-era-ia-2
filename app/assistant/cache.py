@@ -24,9 +24,8 @@ def exact_key(question: str) -> str:
 def get_exact(tenant_id: str, question: str) -> dict | None:
     with db.connect() as conn:
         row = conn.execute(
-            "SELECT response FROM answer_cache WHERE tenant_id = %(tenant_id)s AND cache_key = %(key)s "
-            f"AND index_version = {INDEX_VERSION}",
-            {"tenant_id": tenant_id, "key": exact_key(question)}).fetchone()
+            "SELECT response FROM answer_cache WHERE cache_key = %(key)s",
+            {"key": exact_key(question)}).fetchone()
     return row[0] if row else None
 
 
@@ -34,9 +33,8 @@ def get_semantic(tenant_id: str, embedding: list[float]) -> tuple[dict, float] |
     with db.connect() as conn:
         row = conn.execute(
             "SELECT response, 1 - (embedding <=> %(vector)s::vector) AS similarity FROM semantic_cache "
-            f"WHERE tenant_id = %(tenant_id)s AND index_version = {INDEX_VERSION} "
             "ORDER BY embedding <=> %(vector)s::vector LIMIT 1",
-            {"tenant_id": tenant_id, "vector": db.vector_literal(embedding)},
+            {"vector": db.vector_literal(embedding)},
         ).fetchone()
     if row and row[1] >= config.SEMANTIC_CACHE_THRESHOLD:
         return row[0], float(row[1])
