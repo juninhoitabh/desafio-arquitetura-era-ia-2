@@ -1,0 +1,48 @@
+name: quality-gate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Testes da política de conteúdo, do prompt e das regras do gate
+        run: |
+          python -m unittest discover -s app/tests
+          python -m unittest discover -s evals/tests
+
+      - name: Sobe o ambiente em production
+        run: |
+          cp .env.example .env
+          docker compose up -d --build --wait
+
+      - name: Gate
+        run: python evals/gate.py
+
+      - name: Sobe a aplicação em development
+        run: APP_ENV=development docker compose up -d --wait app
+
+      - name: Gate da telemetria em development
+        run: python evals/gate.py --app-env development
+
+      - name: Logs dos serviços
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+
+      - name: Relatórios
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: relatorios
+          path: evals/reports/
