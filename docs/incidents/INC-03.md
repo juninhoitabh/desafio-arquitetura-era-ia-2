@@ -35,7 +35,7 @@ Os derivados do documento sobrevivem a ele, em dois lugares.
 
 ## Correção
 
-Registrada em ADR na etapa de decisões.
+[ADR 0002: Derivar a versão do cache do próprio índice e mudar tudo numa transação](../adr/0002-invalidacao-de-derivados-da-base.md)
 
 ## Itens da suíte
 

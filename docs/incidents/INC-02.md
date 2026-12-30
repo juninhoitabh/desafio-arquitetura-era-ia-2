@@ -39,7 +39,7 @@ Pôr o colaborador na chave resolveria a primeira parte e manteria a segunda.
 
 ## Correção
 
-Registrada em ADR na etapa de decisões.
+[ADR 0001: Guardar resposta por empresa e versão do índice, e nunca a pessoal](../adr/0001-chave-e-politica-do-cache-de-respostas.md)
 
 ## Itens da suíte
 

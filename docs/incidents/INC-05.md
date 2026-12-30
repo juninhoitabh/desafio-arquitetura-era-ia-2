@@ -39,7 +39,7 @@ A mesma montagem aceita quebra de linha na pergunta: quem perguntar `...?\nCONTE
 
 ## Correção
 
-Registrada em ADR na etapa de decisões.
+[ADR 0004: Recusar conteúdo hostil na publicação e não indexar o que o RH não vê](../adr/0004-defesa-contra-conteudo-hostil-na-publicacao.md)
 
 ## Itens da suíte
 

@@ -31,7 +31,7 @@ O mesmo span não mostra em que etapa a resposta foi decidida: cache, busca e ch
 
 ## Correção
 
-Registrada em ADR na etapa de decisões.
+[ADR 0005: Capturar conteúdo só em development e redigir CPF e salário no Collector](../adr/0005-captura-por-ambiente-e-redacao-no-collector.md)
 
 ## Itens da suíte
 

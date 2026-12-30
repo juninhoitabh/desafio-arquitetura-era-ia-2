@@ -34,7 +34,7 @@ O cache do provider é por prefixo, e a data com microssegundos é o primeiro co
 
 ## Correção
 
-Registrada em ADR na etapa de decisões.
+[ADR 0003: Pôr o que muda a cada chamada depois das instruções fixas](../adr/0003-prompt-com-prefixo-estavel.md)
 
 ## Itens da suíte
 
