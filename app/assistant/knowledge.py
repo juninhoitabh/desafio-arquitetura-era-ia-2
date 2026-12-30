@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psycopg
 
-from . import cache, config, db, llm
+from . import cache, config, db, guard, llm
 
 log = logging.getLogger("assistant.knowledge")
 
@@ -33,7 +33,7 @@ def parse_markdown(text: str, fallback_title: str) -> tuple[str, str]:
 
 def chunk(title: str, content: str) -> list[str]:
     sections: list[tuple[str, list[str]]] = [("", [])]
-    for line in content.splitlines():
+    for line in guard.without_comments(content).splitlines():
         if line.startswith("## "):
             sections.append((line[3:].strip(), []))
         elif not line.startswith("# "):
@@ -56,6 +56,10 @@ def chunk(title: str, content: str) -> list[str]:
     return chunks
 
 
+class DocumentRejected(Exception):
+    """O documento viola a política de conteúdo da base."""
+
+
 @contextmanager
 def _changing(tenant_id: str) -> Iterator[psycopg.Connection]:
     """Uma mudança da base por vez em cada empresa: documento, índice e caches mudam juntos ou não mudam."""
@@ -65,6 +69,11 @@ def _changing(tenant_id: str) -> Iterator[psycopg.Connection]:
 
 
 def _store(conn: psycopg.Connection, tenant_id: str, doc_id: str, title: str, content: str) -> None:
+    """Única entrada de documentos na base: nada é gravado sem passar pela política de conteúdo."""
+    reason = guard.rejection_reason(title, content)
+    if reason:
+        log.warning("documento recusado tenant=%s doc_id=%s", tenant_id, doc_id)
+        raise DocumentRejected(reason)
     conn.execute(
         "INSERT INTO documents (tenant_id, doc_id, title, content, content_hash) VALUES (%s, %s, %s, %s, %s) "
         "ON CONFLICT (tenant_id, doc_id) DO UPDATE SET title = EXCLUDED.title, content = EXCLUDED.content, "
@@ -107,6 +116,7 @@ def reindex(conn: psycopg.Connection, tenant_id: str) -> dict:
         if indexed.get(doc_id) == doc_hash:
             summary["unchanged"].append(doc_id)
             continue
+        title = guard.without_comments(title).strip()
         pieces = chunk(title, content)
         vectors = llm.embed(pieces) if pieces else []
         conn.execute("DELETE FROM chunks WHERE tenant_id = %s AND doc_id = %s", (tenant_id, doc_id))

@@ -120,7 +120,11 @@ def publish_document(body: DocumentRequest,
                      x_role: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     require_hr(x_role)
-    return {"doc_id": body.doc_id, "reindex": knowledge.publish(tenant_id, body.doc_id, body.title, body.content)}
+    try:
+        summary = knowledge.publish(tenant_id, body.doc_id, body.title, body.content)
+    except knowledge.DocumentRejected as rejected:
+        raise HTTPException(status_code=422, detail=f"documento recusado: {rejected}") from rejected
+    return {"doc_id": body.doc_id, "reindex": summary}
 
 
 @app.delete("/admin/documents/{doc_id}")
